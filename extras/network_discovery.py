@@ -47,6 +47,14 @@ from concurrent.futures import ThreadPoolExecutor
 # no tiene sentido repetirla entre escaneos sucesivos.
 _VENDOR_CACHE = {}
 
+# En Windows, cada subproceso (ping, arp) abre su PROPIA ventana de consola si el
+# proceso padre no tiene una (p. ej. lanzado con pythonw.exe o como servicio).
+# Al barrer la subred se disparan decenas de pings en paralelo, así que sin esta
+# bandera la pantalla se llenaba de ventanas negras y podía tildar la máquina.
+# CREATE_NO_WINDOW los hace correr OCULTOS. En Linux/macOS la bandera no existe y
+# vale 0 (sin efecto), así que el código sigue siendo multiplataforma.
+_SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def _scapy_disponible() -> bool:
     try:
@@ -167,7 +175,8 @@ def _ping(ip: str) -> tuple:
         cmd = ["ping", "-c", "1", "-W", "1", ip]
     try:
         salida = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=3
+            cmd, capture_output=True, text=True, timeout=3,
+            creationflags=_SIN_VENTANA,  # en Windows, que NO abra una ventana por ping
         )
     except (subprocess.SubprocessError, OSError):
         return (False, None)
@@ -205,7 +214,7 @@ def _enriquecer(hosts: list) -> list:
         h["latency_ms"] = latencia
         return h
 
-    with ThreadPoolExecutor(max_workers=min(32, len(hosts))) as pool:
+    with ThreadPoolExecutor(max_workers=min(16, len(hosts))) as pool:
         list(pool.map(tarea, hosts))
     # Orden estable por IP (numérico) para que la tabla no "salte" entre escaneos
     try:
@@ -249,7 +258,9 @@ def _ping_sweep(subred: str):
     # No barrer redes enormes (p. ej. una /16 son 65.534 hosts)
     if not objetivos or len(objetivos) > 1024:
         return
-    with ThreadPoolExecutor(max_workers=min(64, len(objetivos))) as pool:
+    # Concurrencia moderada: 32 pings a la vez alcanzan para barrer un /24 en
+    # pocos segundos sin saturar la máquina con cientos de procesos de golpe.
+    with ThreadPoolExecutor(max_workers=min(32, len(objetivos))) as pool:
         list(pool.map(_ping, objetivos))
 
 
@@ -261,7 +272,8 @@ def _leer_tabla_vecinos() -> str:
     for cmd in (["ip", "neigh"], ["arp", "-a"]):
         try:
             salidas.append(subprocess.check_output(
-                cmd, text=True, stderr=subprocess.DEVNULL, timeout=10
+                cmd, text=True, stderr=subprocess.DEVNULL, timeout=10,
+                creationflags=_SIN_VENTANA,  # idem: sin ventana de consola en Windows
             ))
         except (subprocess.SubprocessError, FileNotFoundError, OSError):
             continue
