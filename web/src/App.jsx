@@ -161,6 +161,9 @@ export default function App() {
   const timer = useRef(null)
   // Historial en memoria por nodo para las mini-gráficas: { id: {cpu:[], ram:[], disco:[]} }
   const histRef = useRef({})
+  // Alertas en vivo: estado previo por nodo + lista de avisos (toasts) visibles.
+  const prevRef = useRef({})
+  const [alertas, setAlertas] = useState([])
   // --- Red (extra): servicio HTTP auxiliar (NO usa NETMON/1.0) ---
   const [redServiceUrl, setRedServiceUrl] = useState(() => {
     const h = window.location.hostname
@@ -175,6 +178,31 @@ export default function App() {
 
   function pushLog(dir, texto) {
     setLogs(prev => [...prev.slice(-199), { h: new Date().toLocaleTimeString(), dir, texto }])
+  }
+
+  // Beep corto con Web Audio (sin archivo de sonido). Requiere un gesto previo
+  // del usuario (el login ya cuenta); si el navegador lo bloquea, falla en silencio.
+  function beep() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext
+      const ctx = new AC()
+      const o = ctx.createOscillator(), g = ctx.createGain()
+      o.connect(g); g.connect(ctx.destination)
+      o.type = 'sine'; o.frequency.value = 880
+      g.gain.setValueAtTime(0.0001, ctx.currentTime)
+      g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45)
+      o.start(); o.stop(ctx.currentTime + 0.47)
+      o.onended = () => { try { ctx.close() } catch {} }
+    } catch {}
+  }
+
+  // Agrega un aviso (toast) que se autodescarta a los 9s.
+  function pushAlerta(tipo, titulo, texto) {
+    const id = Date.now() + Math.random()
+    const item = { id, tipo, titulo, texto, h: new Date().toLocaleTimeString() }
+    setAlertas(prev => [...prev.slice(-5), item])
+    setTimeout(() => setAlertas(prev => prev.filter(x => x.id !== id)), 9000)
   }
 
   function conectar(cli, meta) {
@@ -202,6 +230,25 @@ export default function App() {
         }
         // Olvidar nodos que ya no están en el registro (purgados por el watchdog).
         for (const id of Object.keys(H)) if (!vivos.has(id)) delete H[id]
+
+        // Alertas en vivo: comparar el estado de cada nodo con el poll anterior.
+        const prev = prevRef.current
+        let huboCaida = false
+        for (const n of lista) {
+          const p = prev[n.id]
+          const est = String(n.estado).toUpperCase()
+          const pest = p ? String(p.estado).toUpperCase() : null
+          if (pest && est !== pest) {
+            if (est === 'OFFLINE') { pushAlerta('off', `${n.id} se cayó`, `Sin heartbeat · ${n.ip}`); huboCaida = true }
+            else if (pest === 'OFFLINE') pushAlerta('ok', `${n.id} se recuperó`, 'Volvió a responder')
+            else if (est === 'WARNING') pushAlerta('warn', `${n.id} en WARNING`, `CPU ${n.cpu}% · RAM ${n.ram}%`)
+          }
+        }
+        if (huboCaida) beep()
+        const np = {}
+        for (const n of lista) np[n.id] = { estado: n.estado }
+        prevRef.current = np
+
         const on = lista.filter(n => n.estado !== 'OFFLINE').length
         setConteo(`${lista.length} nodo(s) · ${on} en línea · ${new Date().toLocaleTimeString()}`)
       } else setConteo(`Error: ${r.code}`)
@@ -267,6 +314,8 @@ export default function App() {
     try { sesion.cli.close() } catch {}
     clearInterval(timer.current)
     histRef.current = {}
+    prevRef.current = {}
+    setAlertas([])
     setSesion(null); setNodos([]); setLogs([]); setTab('feed')
   }
 
@@ -280,6 +329,16 @@ export default function App() {
 
   return (
     <div>
+      <div className="toast-stack">
+        {alertas.map(a => (
+          <div key={a.id} className={`toast toast-${a.tipo}`} role="alert">
+            <span className="toast-ico">{a.tipo === 'off' ? '🔴' : a.tipo === 'warn' ? '⚠️' : '✅'}</span>
+            <div className="toast-body"><b>{a.titulo}</b><div className="toast-sub">{a.texto} · {a.h}</div></div>
+            <button className="toast-x" onClick={() => setAlertas(prev => prev.filter(x => x.id !== a.id))} aria-label="Cerrar">×</button>
+          </div>
+        ))}
+      </div>
+
       <div className="topbar"><div className="topbar-inner">
         <div className="logo logo-grad">SDMR</div>
         <span className="pill"><span className="dot ok" />{sesion.user} · {sesion.gw}</span>
@@ -326,7 +385,7 @@ export default function App() {
               </div></div>
 
             {nodos.map(n => (
-              <div className="card" key={n.id}><div className="card-h">
+              <div className={'card' + (String(n.estado).toUpperCase() === 'OFFLINE' ? ' card-off' : '')} key={n.id}><div className="card-h">
                 <div className="avatar"><div>{n.id.slice(0, 2)}</div></div>
                 <div><b>{n.id}</b> · {n.ip}<div className="hint">❤ {n.cpu}% · 💬 {n.ram}% · 💾 {n.disco}%</div></div>
                 <span style={{ flex: 1 }} /><span className={`badge ${estadoClase(n.estado)}`}>{n.estado}</span>

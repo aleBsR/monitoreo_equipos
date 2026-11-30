@@ -159,6 +159,23 @@ button.btn:active{transform:translateY(1px)}
 .spark-leg span{display:inline-flex;align-items:center;gap:5px}
 .spark-leg i{width:14px;height:3px;border-radius:2px;display:inline-block}
 
+/* ===== Alertas en vivo (toasts + nodo caído) ===== */
+.toast-stack{position:fixed;top:14px;right:14px;z-index:50;display:flex;flex-direction:column;gap:10px;max-width:340px}
+@media(max-width:760px){.toast-stack{left:14px;right:14px;max-width:none}}
+.toast{display:flex;align-items:flex-start;gap:10px;background:var(--card-2);border:1px solid var(--line-soft);border-left:4px solid var(--muted);border-radius:12px;padding:11px 12px;box-shadow:0 12px 30px rgba(0,0,0,.45);animation:toast-in .25s ease}
+.toast-off{border-left-color:var(--off);background:linear-gradient(90deg,rgba(239,68,68,.18),var(--card-2))}
+.toast-warn{border-left-color:var(--warn);background:linear-gradient(90deg,rgba(245,158,11,.15),var(--card-2))}
+.toast-ok{border-left-color:var(--ok);background:linear-gradient(90deg,rgba(16,185,129,.15),var(--card-2))}
+.toast-ico{font-size:18px;line-height:1.2}
+.toast-body{flex:1;min-width:0}
+.toast-body b{color:var(--ink-strong);font-size:13px}
+.toast-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.toast-x{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+.toast-x:hover{color:var(--ink-strong)}
+@keyframes toast-in{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+.card-off{border-color:rgba(239,68,68,.6);animation:card-pulse 1.4s ease-in-out infinite}
+@keyframes card-pulse{0%,100%{box-shadow:0 10px 30px rgba(0,0,0,.25)}50%{box-shadow:0 0 0 2px rgba(239,68,68,.4),0 10px 34px rgba(239,68,68,.28)}}
+
 @media(prefers-reduced-motion:reduce){
   *{transition:none !important;animation:none !important}
 }
