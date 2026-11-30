@@ -30,6 +30,7 @@ mediante datagramas UDP (socket no orientado a conexión).
 import argparse
 import configparser
 import os
+import platform
 import socket
 import sys
 import threading
@@ -68,7 +69,11 @@ from common.protocol import (
 from common import security
 
 # Comandos administrativos que el agente acepta ejecutar (lista permitida).
-# Es una simulación controlada: no se ejecuta nada arbitrario del sistema.
+# Solo se aceptan estos tres; nunca se ejecuta nada arbitrario del sistema.
+#   - DIAGNOSTIC: lee y devuelve el estado REAL del equipo (psutil).
+#   - CLEAR_LOGS: limpia el historial de comandos del propio agente (acción real).
+#   - RESTART_SERVICE: acción simulada y controlada (no reinicia nada del SO).
+# El texto acá es solo el fallback de RESTART_SERVICE / cuando falta psutil.
 COMANDOS_PERMITIDOS = {
     "RESTART_SERVICE": "Servicio de monitoreo reiniciado correctamente",
     "DIAGNOSTIC": "Diagnóstico ejecutado: sin errores detectados",
@@ -326,9 +331,131 @@ class SystemNodeAgent:
                 f"Comando '{comando}' no soportado por el nodo '{self.node_id}'"
             )
 
-        resultado = COMANDOS_PERMITIDOS[comando]
+        resultado = self._ejecutar_comando(comando)
+        # El detalle viaja en un campo del protocolo: no puede contener '|' ni '\n'.
+        resultado = resultado.replace("|", " ").replace("\n", " ").replace("\r", " ").strip()
         self._log_comando(comando, resultado)
         return build_tcp_response("OK", comando, resultado)
+
+    # -------------------------------------------------------------------------
+    # EJECUCIÓN REAL DE LOS COMANDOS PERMITIDOS
+    # -------------------------------------------------------------------------
+    def _ejecutar_comando(self, comando: str) -> str:
+        """
+        Produce el resultado de un comando ya validado contra la lista permitida.
+
+        DIAGNOSTIC y CLEAR_LOGS devuelven datos/acciones REALES del equipo;
+        RESTART_SERVICE queda como acción simulada controlada (no toca el SO).
+        """
+        if comando == "DIAGNOSTIC":
+            return self._diagnostico_real()
+        if comando == "CLEAR_LOGS":
+            return self._limpiar_historial()
+        return COMANDOS_PERMITIDOS.get(comando, "OK")
+
+    def _diagnostico_real(self) -> str:
+        """Estado REAL del equipo (uptime, CPU, RAM, disco, procesos, temperatura)."""
+        partes = []
+        if HAS_PSUTIL:
+            try:
+                partes.append(f"uptime {self._fmt_uptime(int(time.time() - psutil.boot_time()))}")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                partes.append(f"CPU {psutil.cpu_percent(interval=0.3):.0f}%")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                vm = psutil.virtual_memory()
+                partes.append(f"RAM {vm.percent:.0f}% ({self._fmt_bytes(vm.used)}/{self._fmt_bytes(vm.total)})")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                partes.append(f"Disco {psutil.disk_usage('/').percent:.0f}%")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                partes.append(f"{len(psutil.pids())} procesos")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                top = self._top_proceso_memoria()
+                if top:
+                    partes.append(f"top RAM: {top}")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                temp = self._temperatura()
+                if temp is not None:
+                    partes.append(f"temp {temp:.0f}°C")
+            except Exception:  # noqa: BLE001
+                pass
+        if not partes:
+            # Sin psutil: diagnóstico básico pero igualmente real.
+            partes.append(f"host {socket.gethostname()}")
+            partes.append(f"SO {platform.system()} {platform.release()}")
+            partes.append("psutil no instalado: métricas limitadas")
+        return "Diagnóstico real -> " + " · ".join(partes)
+
+    def _limpiar_historial(self) -> str:
+        """Limpia (trunca) el historial de comandos del PROPIO agente. Acción real y segura."""
+        try:
+            lineas = 0
+            if os.path.exists(RUTA_HISTORIAL):
+                with open(RUTA_HISTORIAL, "r", encoding="utf-8", errors="replace") as f:
+                    lineas = sum(1 for _ in f)
+                open(RUTA_HISTORIAL, "w", encoding="utf-8").close()
+            return f"Historial de comandos del agente limpiado ({lineas} líneas eliminadas)"
+        except OSError as e:
+            return f"No se pudo limpiar el historial: {e}"
+
+    @staticmethod
+    def _fmt_uptime(segundos: int) -> str:
+        d, resto = divmod(max(0, segundos), 86400)
+        h, resto = divmod(resto, 3600)
+        m = resto // 60
+        if d:
+            return f"{d}d {h}h {m}m"
+        if h:
+            return f"{h}h {m}m"
+        return f"{m}m"
+
+    @staticmethod
+    def _fmt_bytes(n: float) -> str:
+        for u in ("B", "KB", "MB", "GB", "TB"):
+            if n < 1024:
+                return f"{n:.0f}{u}"
+            n /= 1024
+        return f"{n:.0f}PB"
+
+    @staticmethod
+    def _top_proceso_memoria():
+        """Nombre del proceso que más RAM usa (determinístico y seguro)."""
+        mejor, mejor_rss = None, -1
+        for p in psutil.process_iter(["name", "memory_info"]):
+            try:
+                rss = p.info["memory_info"].rss
+                if rss > mejor_rss:
+                    mejor_rss, mejor = rss, p.info["name"]
+            except Exception:  # noqa: BLE001
+                continue
+        return f"{mejor} ({SystemNodeAgent._fmt_bytes(mejor_rss)})" if mejor else None
+
+    @staticmethod
+    def _temperatura():
+        """Temperatura de CPU si el equipo la expone (ej. la Raspberry); si no, None."""
+        fn = getattr(psutil, "sensors_temperatures", None)
+        if not fn:
+            return None
+        try:
+            lecturas = fn() or {}
+        except Exception:  # noqa: BLE001
+            return None
+        for _nombre, sensores in lecturas.items():
+            for s in sensores:
+                if s.current:
+                    return s.current
+        return None
 
     # -------------------------------------------------------------------------
     # DESCUBRIMIENTO AUTOMÁTICO DEL SERVIDOR (SRVREQ -> SRVINFO)
