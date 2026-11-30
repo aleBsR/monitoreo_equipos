@@ -33,6 +33,51 @@ function latClase(ms) {
   return 'off'
 }
 
+// Cuántas muestras de historia se guardan por nodo (a ~2s por poll, 30 ≈ 1 min).
+const SPARK_MAX = 30
+
+// Mini-gráfico de tendencia (sparkline) de CPU/RAM/Disco a partir del historial
+// en memoria. Dibuja tres líneas sobre una grilla; el eje Y es fijo 0–100%.
+function MiniGrafico({ hist }) {
+  const series = [
+    { label: 'CPU', color: '#00E5FF', datos: (hist && hist.cpu) || [] },
+    { label: 'RAM', color: '#A78BFA', datos: (hist && hist.ram) || [] },
+    { label: 'DISK', color: '#34D399', datos: (hist && hist.disco) || [] },
+  ]
+  const W = 300, H = 72, pad = 6
+  const nmax = Math.max(2, ...series.map(s => s.datos.length))
+  const puntos = (datos) => {
+    if (!datos || datos.length < 2) return ''
+    return datos.map((v, i) => {
+      const x = pad + (i / (nmax - 1)) * (W - 2 * pad)
+      const vv = Math.max(0, Math.min(100, Number(v) || 0))
+      const y = H - pad - (vv / 100) * (H - 2 * pad)
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    }).join(' ')
+  }
+  const hayDatos = series.some(s => (s.datos && s.datos.length) >= 2)
+  return (
+    <div className="spark-wrap">
+      <svg className="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none"
+           role="img" aria-label="Tendencia de CPU, RAM y Disco en el tiempo">
+        {[25, 50, 75].map(p => {
+          const y = H - pad - (p / 100) * (H - 2 * pad)
+          return <line key={p} className="spark-grid" x1={pad} y1={y} x2={W - pad} y2={y} />
+        })}
+        {series.map(s => (
+          <polyline key={s.label} className="spark-line" points={puntos(s.datos)} style={{ stroke: s.color }} />
+        ))}
+      </svg>
+      <div className="spark-leg">
+        {series.map(s => (
+          <span key={s.label}><i style={{ background: s.color }} />{s.label}</span>
+        ))}
+        {!hayDatos && <span className="hint">· juntando datos…</span>}
+      </div>
+    </div>
+  )
+}
+
 function Login({ onOk }) {
   const [gw, setGw] = useState('ws://127.0.0.1:5003')
   const [user, setUser] = useState('admin')
@@ -114,6 +159,8 @@ export default function App() {
   const [execCmd, setExecCmd] = useState('DIAGNOSTIC')
   const [execOut, setExecOut] = useState('')
   const timer = useRef(null)
+  // Historial en memoria por nodo para las mini-gráficas: { id: {cpu:[], ram:[], disco:[]} }
+  const histRef = useRef({})
   // --- Red (extra): servicio HTTP auxiliar (NO usa NETMON/1.0) ---
   const [redServiceUrl, setRedServiceUrl] = useState(() => {
     const h = window.location.hostname
@@ -143,6 +190,18 @@ export default function App() {
       if (r.status === 'OK') {
         const lista = parseNodes(r.code)
         setNodos(lista)
+        // Acumular historia para las mini-gráficas (buffer corto en memoria).
+        const H = histRef.current
+        const vivos = new Set(lista.map(n => n.id))
+        for (const n of lista) {
+          const h = H[n.id] || (H[n.id] = { cpu: [], ram: [], disco: [] })
+          h.cpu.push(Number(n.cpu) || 0)
+          h.ram.push(Number(n.ram) || 0)
+          h.disco.push(Number(n.disco) || 0)
+          if (h.cpu.length > SPARK_MAX) { h.cpu.shift(); h.ram.shift(); h.disco.shift() }
+        }
+        // Olvidar nodos que ya no están en el registro (purgados por el watchdog).
+        for (const id of Object.keys(H)) if (!vivos.has(id)) delete H[id]
         const on = lista.filter(n => n.estado !== 'OFFLINE').length
         setConteo(`${lista.length} nodo(s) · ${on} en línea · ${new Date().toLocaleTimeString()}`)
       } else setConteo(`Error: ${r.code}`)
@@ -207,6 +266,7 @@ export default function App() {
   function salir() {
     try { sesion.cli.close() } catch {}
     clearInterval(timer.current)
+    histRef.current = {}
     setSesion(null); setNodos([]); setLogs([]); setTab('feed')
   }
 
@@ -281,6 +341,7 @@ export default function App() {
                 <div className="row" style={{ marginTop: 6 }}>
                   <span className="hint">DISK</span><div className="bar" style={{ flex: 1 }}><i style={{ width: `${n.disco}%` }} /></div><b>{n.disco}%</b>
                 </div>
+                <MiniGrafico hist={histRef.current[n.id]} />
               </div></div>
             ))}
           </>)}
