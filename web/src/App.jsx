@@ -260,6 +260,8 @@ export default function App() {
   const [tab, setTab] = useState('feed')
   const [nodos, setNodos] = useState([])
   const [conteo, setConteo] = useState('')
+  // Estado del enlace con el gateway (WebSocket): ok | reconectando | caido.
+  const [conexion, setConexion] = useState('ok')
   const [logs, setLogs] = useState([])
   const [craft, setCraft] = useState('CMD|ACCION_DESCONOCIDA')
   const [execNodo, setExecNodo] = useState('NODO_01')
@@ -318,6 +320,9 @@ export default function App() {
 
   function conectar(cli, meta) {
     cli.onLog = (dir, texto) => pushLog(dir, texto)
+    // Si el WebSocket se cierra, marcamos el enlace como caído en la cabecera.
+    cli.onClose = () => setConexion('caido')
+    setConexion('ok')
     setSesion({ cli, ...meta })
   }
 
@@ -390,8 +395,14 @@ export default function App() {
 
         const on = lista.filter(n => n.estado !== 'OFFLINE').length
         setConteo(`${lista.length} nodo(s) · ${on} en línea · ${new Date().toLocaleTimeString()}`)
+        setConexion('ok')   // el poll respondió: el enlace está sano
       } else setConteo(`Error: ${r.code}`)
-    } catch (e) { setConteo('Sin conexión: ' + e.message) }
+    } catch (e) {
+      setConteo('Sin conexión: ' + e.message)
+      // Si el socket sigue abierto es un bache puntual; si no, el enlace cayó.
+      const abierto = sesion.cli.ws && sesion.cli.ws.readyState === 1
+      setConexion(abierto ? 'reconectando' : 'caido')
+    }
   }
 
   useEffect(() => {
@@ -498,7 +509,11 @@ export default function App() {
 
       <div className="topbar"><div className="topbar-inner">
         <div className="logo logo-grad">SDMR</div>
-        <span className="pill"><span className="dot ok" />{sesion.user} · {sesion.gw}</span>
+        <span className="pill">{sesion.user} · {sesion.gw}</span>
+        <span className={`pill conx conx-${conexion}`} title="Estado del enlace con el gateway (WebSocket)">
+          <span className={`dot ${conexion === 'ok' ? 'ok' : conexion === 'reconectando' ? 'warn' : 'bad'}`} />
+          {conexion === 'ok' ? 'Conectado' : conexion === 'reconectando' ? 'Reconectando…' : 'Sin conexión'}
+        </span>
         <span className="pill">{conteo || 'conectando…'}</span>
         <span style={{ flex: 1 }} />
         <button className="btn btn-ghost" onClick={refrescar}>⟳</button>

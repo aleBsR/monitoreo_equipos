@@ -18,7 +18,13 @@ a{color:inherit}
 .logo-grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .pill{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--bg-soft)}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px}
-.dot.ok{background:var(--ok)} .dot.bad{background:var(--off)}
+.dot.ok{background:var(--ok)} .dot.bad{background:var(--off)} .dot.warn{background:var(--warn)}
+/* Chip de estado del gateway: color de borde y pulso cuando no esta conectado */
+.conx{display:inline-flex;align-items:center;font-weight:700}
+.conx-ok{color:var(--ok);border-color:rgba(16,185,129,.4)}
+.conx-reconectando{color:var(--warn);border-color:rgba(245,158,11,.5);animation:conx-pulse 1.1s ease-in-out infinite}
+.conx-caido{color:#fca5a5;border-color:rgba(239,68,68,.6);animation:conx-pulse 1.1s ease-in-out infinite}
+@keyframes conx-pulse{0%,100%{opacity:1}50%{opacity:.45}}
 .layout{max-width:1060px;margin:0 auto;display:grid;grid-template-columns:210px 1fr;gap:16px;padding:16px}
 @media(max-width:760px){.layout{grid-template-columns:1fr}.sidebar{flex-direction:row;overflow:auto;position:static}}
 .sidebar{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:6px;height:fit-content;position:sticky;top:70px}
