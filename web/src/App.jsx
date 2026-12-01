@@ -86,6 +86,15 @@ function estadoClase(e) {
   return 'off'
 }
 
+// Color de la barra de una métrica según el valor: verde < 70%, ámbar 70–90%,
+// rojo > 90%. Así el ojo detecta el problema sin leer el número.
+function nivelBarra(v) {
+  const n = Number(v) || 0
+  if (n >= 90) return 'lvl-crit'
+  if (n >= 70) return 'lvl-warn'
+  return 'lvl-ok'
+}
+
 // Íconos e inferencia de tipo para la pestaña "Red (extra)". El escaneo ARP no
 // dice qué es cada equipo, así que se deduce del fabricante (OUI) y el hostname.
 const LAN_ICONOS = { printer: '🖨️', router: '🛜', server: '🖥️', phone: '📱', computer: '💻', unknown: '🔌' }
@@ -545,13 +554,13 @@ export default function App() {
               </div>
               <div className="card-b">
                 <div className="row">
-                  <span className="hint">CPU</span><div className="bar" style={{ flex: 1 }}><i style={{ width: `${n.cpu}%` }} /></div><b>{n.cpu}%</b>
+                  <span className="hint">CPU</span><div className="bar" style={{ flex: 1 }}><i className={nivelBarra(n.cpu)} style={{ width: `${n.cpu}%` }} /></div><b>{n.cpu}%</b>
                 </div>
                 <div className="row" style={{ marginTop: 6 }}>
-                  <span className="hint">RAM</span><div className="bar" style={{ flex: 1 }}><i style={{ width: `${n.ram}%` }} /></div><b>{n.ram}%</b>
+                  <span className="hint">RAM</span><div className="bar" style={{ flex: 1 }}><i className={nivelBarra(n.ram)} style={{ width: `${n.ram}%` }} /></div><b>{n.ram}%</b>
                 </div>
                 <div className="row" style={{ marginTop: 6 }}>
-                  <span className="hint">DISK</span><div className="bar" style={{ flex: 1 }}><i style={{ width: `${n.disco}%` }} /></div><b>{n.disco}%</b>
+                  <span className="hint">DISK</span><div className="bar" style={{ flex: 1 }}><i className={nivelBarra(n.disco)} style={{ width: `${n.disco}%` }} /></div><b>{n.disco}%</b>
                 </div>
                 <MiniGrafico hist={histRef.current[n.id]} />
               </div></div>

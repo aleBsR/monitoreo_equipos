@@ -49,7 +49,11 @@ th{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:.6
 .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800;color:#04121c}
 .badge.ok{background:var(--ok)} .badge.warn{background:var(--warn)} .badge.off{background:var(--off)}
 .bar{height:8px;background:#0a1422;border-radius:99px;overflow:hidden;min-width:90px;border:1px solid var(--line-soft)}
-.bar > i{display:block;height:100%;background:var(--grad);border-radius:99px;transition:width .4s ease}
+.bar > i{display:block;height:100%;background:var(--grad);border-radius:99px;transition:width .4s ease,background .3s ease}
+/* Color de la barra segun el valor: verde < 70%, ambar 70-90%, rojo > 90% */
+.bar > i.lvl-ok{background:linear-gradient(90deg,#10B981,#34D399)}
+.bar > i.lvl-warn{background:linear-gradient(90deg,#F59E0B,#FBBF24)}
+.bar > i.lvl-crit{background:linear-gradient(90deg,#EF4444,#F87171)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 input,select,button{font-size:14px;font-family:inherit}
 input,select{border:1px solid var(--line);border-radius:10px;padding:9px 10px;background:var(--bg-soft);color:var(--ink);min-width:0}
