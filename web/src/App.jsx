@@ -2,7 +2,82 @@ import React, { useEffect, useRef, useState } from 'react'
 import { NetmonWS, parseNodes, parseRes } from './lib/netmon.js'
 import Topologia from './components/Topologia.jsx'
 
-const EXECS = ['RESTART_SERVICE', 'DIAGNOSTIC', 'CLEAR_LOGS']
+// El token (DIAGNOSTIC, etc.) es el identificador que viaja por el protocolo
+// NETMON hasta el agente; la etiqueta es solo lo que ve el usuario en español.
+const EXECS = [
+  { token: 'DIAGNOSTIC', label: 'Diagnóstico del equipo', icon: '🩺' },
+  { token: 'RESTART_SERVICE', label: 'Reiniciar servicio', icon: '🔄' },
+  { token: 'CLEAR_LOGS', label: 'Limpiar registros', icon: '🧹' },
+]
+const EXEC_LABEL = t => (EXECS.find(c => c.token === t) || {}).label || t
+
+// Panel del resultado de una acción remota: estado visual claro (en curso /
+// hecho / error) y el detalle del diagnóstico desglosado en tarjetitas.
+function ResultadoExec({ res }) {
+  if (!res) return null
+  const { estado, nodo, accion, code, detalle, ts } = res
+  const hora = new Date(ts).toLocaleTimeString('es-AR')
+
+  if (estado === 'enviando') {
+    return (
+      <div className="exec-res exec-res-wait">
+        <div className="exec-res-h">
+          <span className="exec-res-spin" />
+          <b>Ejecutando {accion}…</b>
+          <span className="exec-res-node">{nodo}</span>
+        </div>
+      </div>
+    )
+  }
+
+  const ok = estado === 'ok'
+  // Marcador solo-ASCII ("real -> ") para no depender de cómo venga codificada
+  // la "ó" de "Diagnóstico" (puede llegar precompuesta o descompuesta).
+  const pref = 'real -> '
+  let items = null
+  let texto = detalle
+  if (ok && typeof detalle === 'string') {
+    const i = detalle.indexOf(pref)   // el detalle es "[NODO] Diagnóstico real -> a · b · ..."
+    if (i >= 0) {
+      items = detalle.slice(i + pref.length).split(' · ').map(s => s.trim()).filter(Boolean)
+      texto = null
+    }
+  }
+  // Separa "Etiqueta valor" (o "Etiqueta: valor") sin romper los que arrancan con número.
+  const partirKV = it => {
+    const c = it.indexOf(': ')
+    if (c > 0) return { k: it.slice(0, c), v: it.slice(c + 2) }
+    const s = it.indexOf(' ')
+    if (s > 0 && !/^\d/.test(it)) return { k: it.slice(0, s), v: it.slice(s + 1) }
+    return { k: null, v: it }
+  }
+
+  return (
+    <div className={`exec-res ${ok ? 'exec-res-ok' : 'exec-res-err'}`}>
+      <div className="exec-res-h">
+        <span className="exec-res-ic">{ok ? '✓' : '✕'}</span>
+        <b>{ok ? accion : 'No se pudo completar la acción'}</b>
+        <span className="exec-res-node">{nodo}</span>
+        <span className="exec-res-hora">{hora}</span>
+      </div>
+      {items && (
+        <div className="exec-grid">
+          {items.map((it, i) => {
+            const { k, v } = partirKV(it)
+            return (
+              <div className="exec-stat" key={i}>
+                {k && <span className="exec-stat-k">{k}</span>}
+                <span className="exec-stat-v">{v}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {texto && <div className="exec-res-txt">{texto}</div>}
+      {!ok && code && <div className="exec-res-code">Código del servidor: {code}</div>}
+    </div>
+  )
+}
 
 function estadoClase(e) {
   e = String(e || '').toUpperCase()
@@ -180,7 +255,7 @@ export default function App() {
   const [craft, setCraft] = useState('CMD|ACCION_DESCONOCIDA')
   const [execNodo, setExecNodo] = useState('NODO_01')
   const [execCmd, setExecCmd] = useState('DIAGNOSTIC')
-  const [execOut, setExecOut] = useState('')
+  const [execRes, setExecRes] = useState(null)
   const timer = useRef(null)
   // Historial en memoria por nodo para las mini-gráficas: { id: {cpu:[], ram:[], disco:[]} }
   const histRef = useRef({})
@@ -358,12 +433,21 @@ export default function App() {
   }, [tab, redServiceUrl, redSubnet])
 
   async function ejecutar() {
-    setExecOut('Enviando CMD|EXEC…')
+    const nodo = execNodo.trim()
+    const accion = EXEC_LABEL(execCmd)
+    if (!nodo) {
+      setExecRes({ estado: 'error', nodo: '—', accion, code: 'FALTA_NODO', detalle: 'Indicá a qué nodo mandar la acción (por ejemplo NODO_01).', ts: Date.now() })
+      return
+    }
+    setExecRes({ estado: 'enviando', nodo, accion, ts: Date.now() })
     try {
-      const raw = await sesion.cli.cmd('EXEC', execNodo, execCmd)
+      const raw = await sesion.cli.cmd('EXEC', nodo, execCmd)
       const r = parseRes(raw)
-      setExecOut(`[${r.status} ${r.code}] ${r.detail}`)
-    } catch (e) { setExecOut('Error: ' + e.message) }
+      const ok = String(r.status).toUpperCase() === 'OK'
+      setExecRes({ estado: ok ? 'ok' : 'error', nodo, accion, code: r.code, detalle: r.detail, ts: Date.now() })
+    } catch (e) {
+      setExecRes({ estado: 'error', nodo, accion, code: 'SIN_RESPUESTA', detalle: e.message || 'No se pudo contactar al nodo.', ts: Date.now() })
+    }
   }
 
   async function enviarCraft() {
@@ -475,16 +559,16 @@ export default function App() {
           </>)}
 
           {tab === 'nodos' && (
-            <div className="card"><div className="card-h"><b>Nodos + EXEC remoto</b></div>
+            <div className="card"><div className="card-h"><b>Nodos y acciones remotas</b></div>
               <div className="card-b">
                 <div className="row">
                   <input value={execNodo} onChange={e => setExecNodo(e.target.value)} style={{ width: 110 }} placeholder="NODO_01" />
                   <select value={execCmd} onChange={e => setExecCmd(e.target.value)}>
-                    {EXECS.map(c => <option key={c} value={c}>{c}</option>)}
+                    {EXECS.map(c => <option key={c.token} value={c.token}>{c.icon} {c.label}</option>)}
                   </select>
-                  <button className="btn btn-primary" onClick={ejecutar}>Enviar EXEC</button>
+                  <button className="btn btn-primary" onClick={ejecutar}>Ejecutar acción</button>
                 </div>
-                {execOut && <div className="hint" style={{ marginTop: 8 }}>{execOut}</div>}
+                <ResultadoExec res={execRes} />
                 <div style={{ marginTop: 10, overflow: 'auto' }}>
                   <table><thead><tr><th>Nodo</th><th>IP</th><th>Estado</th><th>CPU</th><th>RAM</th><th>Disco</th></tr></thead>
                     <tbody>{nodos.map(n => (

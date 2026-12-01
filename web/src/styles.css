@@ -195,6 +195,28 @@ button.btn:active{transform:translateY(1px)}
 .audit-ev-tx{color:var(--ink);flex:1;min-width:0}
 @media(max-width:600px){.audit-ev{flex-wrap:wrap;gap:6px}}
 
+/* ===== Resultado de acción remota (EXEC) ===== */
+.exec-res{margin-top:12px;border:1px solid var(--line);border-left-width:4px;border-radius:12px;background:var(--bg-soft);padding:12px 14px;animation:exec-in .18s ease}
+@keyframes exec-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.exec-res-wait{border-left-color:var(--accent)}
+.exec-res-ok{border-left-color:var(--ok);background:linear-gradient(90deg,rgba(16,185,129,.09),var(--bg-soft))}
+.exec-res-err{border-left-color:var(--off);background:linear-gradient(90deg,rgba(239,68,68,.10),var(--bg-soft))}
+.exec-res-h{display:flex;align-items:center;gap:9px}
+.exec-res-h b{color:var(--ink-strong)}
+.exec-res-ic{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-size:13px;font-weight:900;color:#04121c}
+.exec-res-ok .exec-res-ic{background:var(--ok)}
+.exec-res-err .exec-res-ic{background:var(--off);color:#fff}
+.exec-res-node{font-size:11px;font-weight:800;color:var(--accent);background:rgba(0,229,255,.12);border-radius:999px;padding:2px 10px}
+.exec-res-hora{margin-left:auto;color:var(--muted);font-family:Consolas,monospace;font-size:11px}
+.exec-res-spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(0,229,255,.25);border-top-color:var(--accent);animation:exec-spin .7s linear infinite}
+@keyframes exec-spin{to{transform:rotate(360deg)}}
+.exec-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:11px}
+.exec-stat{display:flex;flex-direction:column;gap:2px;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.exec-stat-k{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:var(--muted)}
+.exec-stat-v{font-size:14px;font-weight:700;color:var(--ink-strong);font-family:Consolas,monospace}
+.exec-res-txt{margin-top:9px;color:var(--ink);font-size:13px;line-height:1.5}
+.exec-res-code{margin-top:8px;color:#fca5a5;font-family:Consolas,monospace;font-size:11px}
+
 @media(prefers-reduced-motion:reduce){
   *{transition:none !important;animation:none !important}
 }
