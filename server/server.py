@@ -66,6 +66,7 @@ from common.protocol import (
     configurar_salida,
 )
 from common import security
+import storage  # server/storage.py (mismo directorio); histórico SQLite opcional
 
 
 class MonitoringServer:
@@ -90,6 +91,9 @@ class MonitoringServer:
         # Clave HMAC compartida y caché anti-replay para la telemetría UDP firmada.
         self.hmac_key = None
         self.nonce_cache = None
+        # Histórico persistente (SQLite) para las gráficas con memoria. Se crea
+        # en start(); si falla, el servidor sigue funcionando sin histórico.
+        self.store = None
 
         # Segundos de inactividad tolerados antes de PURGAR un nodo OFFLINE
         # del registro (evita que nodes_registry crezca sin límite)
@@ -151,6 +155,14 @@ class MonitoringServer:
 
         # Cargar usuarios y roles (PBKDF2 desde usuarios.json o fallback en código).
         self.usuarios = self._cargar_usuarios()
+
+        # Histórico persistente (SQLite). Si no se puede abrir, se sigue sin él.
+        try:
+            self.store = storage.HistorialStore()
+            print(f"[HISTÓRICO] Persistencia SQLite activa ({os.path.basename(self.store.ruta)}).")
+        except Exception as e:  # noqa: BLE001
+            self.store = None
+            print(f"[HISTÓRICO] No se pudo abrir la base de histórico ({e}); se continúa sin histórico.")
 
         # ---------------------------------------------------------------------
         # 1. INICIALIZACIÓN DEL SOCKET UDP (Canal de Telemetría)
@@ -331,6 +343,14 @@ class MonitoringServer:
                         }
 
                     print(f"[UDP - Telemetría Recibida] Nodo: {node_id} ({addr[0]}) | CPU: {telemetry['cpu']}% | RAM: {telemetry['ram']}% | Estado: {telemetry['status']}")
+
+                    # Persistir en el histórico (SQLite) para las gráficas con memoria.
+                    if self.store is not None:
+                        try:
+                            self.store.guardar(node_id, telemetry["cpu"], telemetry["ram"],
+                                               telemetry["disk"], telemetry["status"], telemetry["timestamp"])
+                        except Exception as e:  # noqa: BLE001
+                            print(f"[HISTÓRICO] No se pudo guardar la muestra de {node_id}: {e}")
 
                 except ValueError as ve:
                     print(f"[UDP - Error de Validación] Datos malformados desde {addr}: {ve}")
@@ -585,6 +605,21 @@ class MonitoringServer:
                 payload = f"NODES_COUNT:{len(nodes_list)};" + ";".join(nodes_list)
                 return build_tcp_response("OK", payload, "Lista de nodos obtenida exitosamente")
 
+        # 3.b Histórico de un nodo para las gráficas (comando ADITIVO de NETMON/1.0;
+        #     un cliente viejo simplemente no lo usa, y un servidor viejo responde
+        #     ERR_103, que la web tolera sin romperse).
+        elif action == "GET_HISTORY":
+            target = params[0] if params else ""
+            if not target:
+                return build_tcp_response("ERR", ERR_MALFORMED_REQUEST, "Uso correcto: CMD|GET_HISTORY|<ID_NODO>")
+            filas = self.store.historial(target, 60) if self.store else []
+            # Serialización SIN '|': "<nodo>;cpu1,cpu2,...;ram1,...;disco1,..."
+            cpus = ",".join(f"{(f[0] or 0):.1f}" for f in filas)
+            rams = ",".join(f"{(f[1] or 0):.1f}" for f in filas)
+            discos = ",".join(f"{(f[2] or 0):.1f}" for f in filas)
+            payload = f"{target};{cpus};{rams};{discos}"
+            return build_tcp_response("OK", payload, f"Histórico de {target} ({len(filas)} muestras)")
+
         # 4. Ejecución de comandos remotos en un nodo (EXEC)
         elif action == "EXEC":
             # RBAC: solo el rol 'admin' puede ejecutar comandos remotos.
@@ -664,6 +699,8 @@ class MonitoringServer:
             self.udp_socket.close()
         if self.tcp_socket:
             self.tcp_socket.close()
+        if self.store is not None:
+            self.store.cerrar()
         print("[SERVIDOR] Sockets cerrados y servidor detenido correctamente.")
 
 

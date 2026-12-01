@@ -33,6 +33,14 @@ function latClase(ms) {
   return 'off'
 }
 
+// Parsea el histórico que manda el servidor: "<nodo>;c1,c2,..;r1,r2,..;d1,d2,.."
+function parseHistorial(payload) {
+  const p = String(payload || '').split(';')
+  if (p.length < 4) return null
+  const nums = (s) => String(s || '').split(',').filter(Boolean).map(Number).filter(x => !Number.isNaN(x))
+  return { cpu: nums(p[1]), ram: nums(p[2]), disco: nums(p[3]) }
+}
+
 // Cuántas muestras de historia se guardan por nodo (a ~2s por poll, 30 ≈ 1 min).
 const SPARK_MAX = 30
 
@@ -164,6 +172,8 @@ export default function App() {
   // Alertas en vivo: estado previo por nodo + lista de avisos (toasts) visibles.
   const prevRef = useRef({})
   const [alertas, setAlertas] = useState([])
+  // Nodos a los que ya les pedimos el histórico al servidor (una sola vez c/u).
+  const seededRef = useRef(new Set())
   // --- Red (extra): servicio HTTP auxiliar (NO usa NETMON/1.0) ---
   const [redServiceUrl, setRedServiceUrl] = useState(() => {
     const h = window.location.hostname
@@ -210,6 +220,22 @@ export default function App() {
     setSesion({ cli, ...meta })
   }
 
+  // Pide el histórico de un nodo al servidor (SQLite) y lo antepone a su buffer,
+  // así la gráfica arranca con memoria (sobrevive recargas y reinicios del server).
+  async function seedHistorial(id) {
+    try {
+      const raw = await sesion.cli.cmd('GET_HISTORY', id)
+      const r = parseRes(raw)
+      if (r.status !== 'OK') return
+      const h = parseHistorial(r.code)
+      if (!h || !h.cpu.length) return
+      const cur = histRef.current[id] || (histRef.current[id] = { cpu: [], ram: [], disco: [] })
+      cur.cpu = [...h.cpu, ...cur.cpu].slice(-SPARK_MAX)
+      cur.ram = [...h.ram, ...cur.ram].slice(-SPARK_MAX)
+      cur.disco = [...h.disco, ...cur.disco].slice(-SPARK_MAX)
+    } catch { /* servidor viejo sin GET_HISTORY: se ignora */ }
+  }
+
   async function refrescar() {
     if (!sesion) return
     try {
@@ -222,6 +248,8 @@ export default function App() {
         const H = histRef.current
         const vivos = new Set(lista.map(n => n.id))
         for (const n of lista) {
+          // La primera vez que vemos un nodo, le pedimos su histórico al servidor.
+          if (!seededRef.current.has(n.id)) { seededRef.current.add(n.id); seedHistorial(n.id) }
           const h = H[n.id] || (H[n.id] = { cpu: [], ram: [], disco: [] })
           h.cpu.push(Number(n.cpu) || 0)
           h.ram.push(Number(n.ram) || 0)
@@ -315,6 +343,7 @@ export default function App() {
     clearInterval(timer.current)
     histRef.current = {}
     prevRef.current = {}
+    seededRef.current = new Set()
     setAlertas([])
     setSesion(null); setNodos([]); setLogs([]); setTab('feed')
   }
