@@ -226,7 +226,7 @@ function Login({ onOk }) {
           <div style={{ opacity: .95 }}>Sistema Distribuido de Monitoreo en Red</div>
           <div className="hint" style={{ color: '#E2E8F0', opacity: .9 }}>
             Mismo protocolo <b>NETMON/1.0</b> que la consola Python, con estética NOC
-            (centro de operaciones de red). Feed de nodos, topología interactiva y tráfico en vivo.
+            (centro de operaciones de red). Panel de nodos, topología interactiva y tráfico en vivo.
           </div>
           <div className="hint" style={{ color: '#94A3B8', opacity: .95 }}>
             Hotspot del celu: poné la IP LAN del servidor, ej. ws://192.168.43.10:5003
@@ -508,7 +508,7 @@ export default function App() {
       <div className="layout">
         <div className="sidebar">
           {[
-            ['feed', '◉ Feed'], ['nodos', '▦ Nodos'], ['topo', '◈ Topología'],
+            ['feed', '◉ En vivo'], ['nodos', '▦ Nodos'], ['topo', '◈ Topología'],
             ['trafico', '⇄ Tráfico'], ['redextra', '🌐 Red (extra)'],
             ...(sesion.rol === 'admin' ? [['auditoria', '🛡️ Auditoría']] : []),
             ['ayuda', '? Ayuda'],
@@ -522,14 +522,14 @@ export default function App() {
           {tab === 'feed' && (<>
             <div className="card"><div className="card-h">
               <div className="avatar"><div>SD</div></div>
-              <div><b>servidor_central</b><div className="hint">Dashboard en vivo · poll GET_NODES cada 2s</div></div>
+              <div><b>servidor_central</b><div className="hint">Panel en vivo · consulta GET_NODES cada 2s</div></div>
             </div>
             <div className="card-b">
               <div className="kpis">
                 <div className="kpi"><b>{total}</b><span>nodos</span></div>
-                <div className="kpi"><b style={{ color: 'var(--ok)' }}>{on}</b><span>online</span></div>
-                <div className="kpi"><b style={{ color: 'var(--warn)' }}>{warn}</b><span>warning</span></div>
-                <div className="kpi"><b style={{ color: 'var(--off)' }}>{off}</b><span>offline</span></div>
+                <div className="kpi"><b style={{ color: 'var(--ok)' }}>{on}</b><span>en línea</span></div>
+                <div className="kpi"><b style={{ color: 'var(--warn)' }}>{warn}</b><span>en alerta</span></div>
+                <div className="kpi"><b style={{ color: 'var(--off)' }}>{off}</b><span>caídos</span></div>
               </div>
               <div className="hint" style={{ marginTop: 8 }}>CPU promedio red: <b>{cpuProm}%</b> · Wireshark: <b>udp.port==5000</b> telemetría, <b>tcp.port==5001</b> comandos</div>
             </div></div>
