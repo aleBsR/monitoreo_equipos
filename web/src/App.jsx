@@ -547,6 +547,11 @@ export default function App() {
                 <div className="kpi"><b style={{ color: 'var(--off)' }}>{off}</b><span>caídos</span></div>
               </div>
               <div className="hint" style={{ marginTop: 8 }}>CPU promedio red: <b>{cpuProm}%</b> · Wireshark: <b>udp.port==5000</b> telemetría, <b>tcp.port==5001</b> comandos</div>
+              <div className="leyenda">
+                <span><span className="dot ok" />OK</span>
+                <span><span className="dot warn" />alerta (CPU/RAM alto)</span>
+                <span><span className="dot bad" />crítico / caído</span>
+              </div>
             </div></div>
 
             <div className="card"><div className="card-h"><b>Historias de nodos</b></div>
@@ -561,11 +566,24 @@ export default function App() {
                 ))}
               </div></div>
 
+            {nodos.length === 0 && (
+              <div className="card"><div className="card-b">
+                <div className="vacio">
+                  <div className="vacio-ico">📡</div>
+                  <b>Esperando nodos…</b>
+                  <span className="hint">Arrancá un agente para verlo aparecer acá en vivo.</span>
+                </div>
+              </div></div>
+            )}
             {nodos.map(n => (
               <div className={'card' + (String(n.estado).toUpperCase() === 'OFFLINE' ? ' card-off' : '')} key={n.id}><div className="card-h">
                 <div className="avatar"><div>{n.id.slice(0, 2)}</div></div>
                 <div><b>{n.id}</b> · {n.ip}<div className="hint">❤ {n.cpu}% · 💬 {n.ram}% · 💾 {n.disco}%</div></div>
-                <span style={{ flex: 1 }} /><span className={`badge ${estadoClase(n.estado)}`}>{n.estado}</span>
+                <span style={{ flex: 1 }} />
+                {n.last != null && String(n.estado).toUpperCase() !== 'OFFLINE' && (
+                  <span className={`senal${n.last >= 10 ? ' senal-warn' : ''}`} title="Segundos desde el último heartbeat UDP">hace {Math.round(n.last)}s</span>
+                )}
+                <span className={`badge ${estadoClase(n.estado)}`}>{n.estado}</span>
               </div>
               <div className="card-b">
                 <div className="row">
