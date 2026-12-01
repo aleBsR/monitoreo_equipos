@@ -601,8 +601,6 @@ export default function App() {
 
           {tab === 'auditoria' && (() => {
             const riesgos = eventos.filter(e => e.cat === 'riesgo')
-            const riesgosPorNodo = {}
-            for (const e of riesgos) riesgosPorNodo[e.node] = (riesgosPorNodo[e.node] || 0) + 1
             return (<>
               <div className="card"><div className="card-h">
                 <span className="lan-ico-h">🛡️</span>
@@ -616,24 +614,6 @@ export default function App() {
                   <div className="kpi"><b>{nodos.length}</b><span>nodos</span></div>
                 </div>
               </div></div>
-
-              <div className="card"><div className="card-h"><b>Nodos monitoreados</b></div>
-                <div className="card-b">
-                  {nodos.length === 0 && <span className="hint">Sin nodos conectados.</span>}
-                  <div className="audit-nodos">
-                    {nodos.map(n => (
-                      <div className="audit-nodo" key={n.id}>
-                        <div className="audit-nodo-h">
-                          <b>{n.id}</b> <span className="hint">{n.ip}</span>
-                          <span style={{ flex: 1 }} />
-                          {(riesgosPorNodo[n.id] || 0) > 0 && <span className="audit-riesgos">{riesgosPorNodo[n.id]} riesgo(s)</span>}
-                          <span className={`badge ${estadoClase(n.estado)}`}>{n.estado}</span>
-                        </div>
-                        <MiniGrafico hist={histRef.current[n.id]} />
-                      </div>
-                    ))}
-                  </div>
-                </div></div>
 
               <div className="card"><div className="card-h"><b>Registro de eventos</b><span style={{ flex: 1 }} /><span className="hint">últimos 100</span></div>
                 <div className="card-b">
