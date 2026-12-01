@@ -41,6 +41,18 @@ function parseHistorial(payload) {
   return { cpu: nums(p[1]), ram: nums(p[2]), disco: nums(p[3]) }
 }
 
+// Parsea los eventos de auditoría: registros separados por 0x1e, campos por 0x1f.
+function parseEventos(code) {
+  const out = []
+  for (const reg of String(code || '').split('\x1e')) {
+    if (!reg) continue
+    const f = reg.split('\x1f')
+    if (f.length < 5) continue
+    out.push({ ts: Number(f[0]) * 1000, cat: f[1], niv: f[2], node: f[3], texto: f[4] })
+  }
+  return out
+}
+
 // Cuántas muestras de historia se guardan por nodo (a ~2s por poll, 30 ≈ 1 min).
 const SPARK_MAX = 30
 
@@ -112,7 +124,10 @@ function Login({ onOk }) {
       const auth = await cli.cmd('AUTH', user.trim(), pass)
       const ra = parseRes(auth)
       if (ra.status !== 'OK') { cli.close(); throw new Error(`[${ra.code}] ${ra.detail}`) }
-      onOk(cli, { gw: gw.trim(), user: user.trim() })
+      // El servidor responde "Bienvenido admin (rol: admin)": de ahí sacamos el rol.
+      const mr = /rol:\s*(\w+)/i.exec(ra.detail || '')
+      const rol = mr ? mr[1].toLowerCase() : 'operador'
+      onOk(cli, { gw: gw.trim(), user: user.trim(), rol })
     } catch (ex) {
       try { cli.close() } catch {}
       setErr(String(ex.message || ex))
@@ -174,6 +189,8 @@ export default function App() {
   const [alertas, setAlertas] = useState([])
   // Nodos a los que ya les pedimos el histórico al servidor (una sola vez c/u).
   const seededRef = useRef(new Set())
+  // Auditoría (solo admin): eventos de actividad y riesgos guardados en la base.
+  const [eventos, setEventos] = useState([])
   // --- Red (extra): servicio HTTP auxiliar (NO usa NETMON/1.0) ---
   const [redServiceUrl, setRedServiceUrl] = useState(() => {
     const h = window.location.hostname
@@ -236,6 +253,16 @@ export default function App() {
     } catch { /* servidor viejo sin GET_HISTORY: se ignora */ }
   }
 
+  // Pide el registro de eventos de auditoría (solo admin; el server lo exige).
+  async function cargarEventos() {
+    if (!sesion || sesion.rol !== 'admin') return
+    try {
+      const raw = await sesion.cli.cmd('GET_EVENTS')
+      const r = parseRes(raw)
+      if (r.status === 'OK') setEventos(parseEventos(r.code))
+    } catch { /* ignorar */ }
+  }
+
   async function refrescar() {
     if (!sesion) return
     try {
@@ -289,6 +316,14 @@ export default function App() {
     timer.current = setInterval(refrescar, 2000)
     return () => clearInterval(timer.current)
   }, [sesion])
+
+  // Auditoría: refrescar los eventos mientras la pestaña esté abierta (solo admin).
+  useEffect(() => {
+    if (tab !== 'auditoria' || !sesion || sesion.rol !== 'admin') return
+    cargarEventos()
+    const t = setInterval(cargarEventos, 5000)
+    return () => clearInterval(t)
+  }, [tab, sesion])
 
   async function escanearRed() {
     setRedCargando(true); setRedError(''); setRedHosts([])
@@ -344,7 +379,7 @@ export default function App() {
     histRef.current = {}
     prevRef.current = {}
     seededRef.current = new Set()
-    setAlertas([])
+    setAlertas([]); setEventos([])
     setSesion(null); setNodos([]); setLogs([]); setTab('feed')
   }
 
@@ -379,7 +414,12 @@ export default function App() {
 
       <div className="layout">
         <div className="sidebar">
-          {[['feed', '◉ Feed'], ['nodos', '▦ Nodos'], ['topo', '◈ Topología'], ['trafico', '⇄ Tráfico'], ['redextra', '🌐 Red (extra)'], ['ayuda', '? Ayuda']].map(([k, l]) => (
+          {[
+            ['feed', '◉ Feed'], ['nodos', '▦ Nodos'], ['topo', '◈ Topología'],
+            ['trafico', '⇄ Tráfico'], ['redextra', '🌐 Red (extra)'],
+            ...(sesion.rol === 'admin' ? [['auditoria', '🛡️ Auditoría']] : []),
+            ['ayuda', '? Ayuda'],
+          ].map(([k, l]) => (
             <button key={k} className={'navbtn' + (tab === k ? ' active' : '')} onClick={() => setTab(k)}>{l}</button>
           ))}
           <div className="hint" style={{ padding: '8px 12px' }}>NETMON/1.0<br />UDP 5000 · TCP 5001<br />WS 5003 (gateway)</div>
@@ -557,6 +597,59 @@ export default function App() {
               </div>
             </div>
             )
+          })()}
+
+          {tab === 'auditoria' && (() => {
+            const riesgos = eventos.filter(e => e.cat === 'riesgo')
+            const riesgosPorNodo = {}
+            for (const e of riesgos) riesgosPorNodo[e.node] = (riesgosPorNodo[e.node] || 0) + 1
+            return (<>
+              <div className="card"><div className="card-h">
+                <span className="lan-ico-h">🛡️</span>
+                <div><b>Auditoría — historial de nodos</b><div className="hint">Solo visible para el administrador · actividad y riesgos guardados en la base</div></div>
+              </div>
+              <div className="card-b">
+                <div className="kpis">
+                  <div className="kpi"><b>{eventos.length}</b><span>eventos</span></div>
+                  <div className="kpi"><b style={{ color: 'var(--off)' }}>{riesgos.length}</b><span>riesgos</span></div>
+                  <div className="kpi"><b style={{ color: 'var(--ok)' }}>{eventos.length - riesgos.length}</b><span>actividad</span></div>
+                  <div className="kpi"><b>{nodos.length}</b><span>nodos</span></div>
+                </div>
+              </div></div>
+
+              <div className="card"><div className="card-h"><b>Nodos monitoreados</b></div>
+                <div className="card-b">
+                  {nodos.length === 0 && <span className="hint">Sin nodos conectados.</span>}
+                  <div className="audit-nodos">
+                    {nodos.map(n => (
+                      <div className="audit-nodo" key={n.id}>
+                        <div className="audit-nodo-h">
+                          <b>{n.id}</b> <span className="hint">{n.ip}</span>
+                          <span style={{ flex: 1 }} />
+                          {(riesgosPorNodo[n.id] || 0) > 0 && <span className="audit-riesgos">{riesgosPorNodo[n.id]} riesgo(s)</span>}
+                          <span className={`badge ${estadoClase(n.estado)}`}>{n.estado}</span>
+                        </div>
+                        <MiniGrafico hist={histRef.current[n.id]} />
+                      </div>
+                    ))}
+                  </div>
+                </div></div>
+
+              <div className="card"><div className="card-h"><b>Registro de eventos</b><span style={{ flex: 1 }} /><span className="hint">últimos 100</span></div>
+                <div className="card-b">
+                  {eventos.length === 0 && <span className="hint">Sin eventos registrados todavía.</span>}
+                  <div className="audit-log">
+                    {eventos.map((e, i) => (
+                      <div key={i} className={`audit-ev audit-${e.niv}`}>
+                        <span className="audit-ev-t">{new Date(e.ts).toLocaleTimeString()}</span>
+                        <span className={`audit-tag audit-tag-${e.cat}`}>{e.cat}</span>
+                        <span className="audit-ev-node">{e.node}</span>
+                        <span className="audit-ev-tx">{e.texto}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div></div>
+            </>)
           })()}
 
           {tab === 'ayuda' && (

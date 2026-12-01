@@ -328,16 +328,19 @@ class MonitoringServer:
                 try:
                     telemetry = parse_udp_telemetry(raw_message)
                     node_id = telemetry["node_id"]
+                    nuevo_estado = telemetry["status"]
 
                     # Sección Crítica: Actualizar diccionario compartido usando Mutex
                     with self.registry_lock:
+                        anterior = self.nodes_registry.get(node_id)
+                        estado_anterior = anterior["status"] if anterior else None
                         self.nodes_registry[node_id] = {
                             "ip": addr[0],
                             "udp_port": addr[1],
                             "cpu": telemetry["cpu"],
                             "ram": telemetry["ram"],
                             "disk": telemetry["disk"],
-                            "status": telemetry["status"],
+                            "status": nuevo_estado,
                             "cmd_port": telemetry.get("cmd_port"),
                             "last_seen": telemetry["timestamp"]
                         }
@@ -348,9 +351,11 @@ class MonitoringServer:
                     if self.store is not None:
                         try:
                             self.store.guardar(node_id, telemetry["cpu"], telemetry["ram"],
-                                               telemetry["disk"], telemetry["status"], telemetry["timestamp"])
+                                               telemetry["disk"], nuevo_estado, telemetry["timestamp"])
                         except Exception as e:  # noqa: BLE001
                             print(f"[HISTÓRICO] No se pudo guardar la muestra de {node_id}: {e}")
+                        # Eventos de auditoría: altas, WARNING y recuperaciones.
+                        self._registrar_transicion(node_id, estado_anterior, nuevo_estado)
 
                 except ValueError as ve:
                     print(f"[UDP - Error de Validación] Datos malformados desde {addr}: {ve}")
@@ -358,6 +363,19 @@ class MonitoringServer:
             except Exception as e:
                 if self.is_running:
                     print(f"[UDP - Error Inesperado]: {e}")
+
+    def _registrar_transicion(self, node_id, anterior, nuevo):
+        """Registra en el histórico los cambios de estado de un nodo (auditoría)."""
+        if self.store is None:
+            return
+        a = (anterior or "").upper()
+        n = (nuevo or "").upper()
+        if anterior is None:
+            self.store.registrar_evento("actividad", "info", node_id, f"Nodo {node_id} se unió a la red")
+        elif a == "OFFLINE" and n != "OFFLINE":
+            self.store.registrar_evento("actividad", "info", node_id, f"Nodo {node_id} se recuperó (volvió ONLINE)")
+        elif a != "WARNING" and n == "WARNING":
+            self.store.registrar_evento("riesgo", "warning", node_id, f"Nodo {node_id} en WARNING (CPU o RAM alto)")
 
     def _watchdog_loop(self):
         """
@@ -374,12 +392,14 @@ class MonitoringServer:
             time.sleep(5)  # Verificación cada 5 segundos
             now = time.time()
 
+            cayeron = []  # nodos que recién pasaron a OFFLINE (para registrar el riesgo)
             with self.registry_lock:
                 nodos_a_borrar = []
                 for node_id, data in self.nodes_registry.items():
                     elapsed = now - data["last_seen"]
                     if data["status"] != "OFFLINE" and elapsed > TIMEOUT_SECONDS:
                         data["status"] = "OFFLINE"
+                        cayeron.append(node_id)
                         print(f"[WATCHDOG] ⚠️ ALERTA: El nodo '{node_id}' ({data['ip']}) ha sido marcado como OFFLINE (Inactivo por {int(elapsed)}s)")
                     elif data["status"] == "OFFLINE" and elapsed > self.offline_purge_seconds:
                         nodos_a_borrar.append(node_id)
@@ -389,6 +409,11 @@ class MonitoringServer:
                     ip = self.nodes_registry[node_id]["ip"]
                     del self.nodes_registry[node_id]
                     print(f"[WATCHDOG] 🧹 Nodo '{node_id}' ({ip}) eliminado del registro (inactivo por más de {int(self.offline_purge_seconds)}s)")
+
+            # Registrar las caídas como riesgo (fuera del lock del registro).
+            if self.store is not None:
+                for node_id in cayeron:
+                    self.store.registrar_evento("riesgo", "critico", node_id, f"Nodo {node_id} OFFLINE (sin heartbeat)")
 
     def _tcp_accept_loop(self):
         """
@@ -575,8 +600,12 @@ class MonitoringServer:
             username, password = params[0], params[1]
             ok, rol = self._verificar_credenciales(username, password)
             if ok:
+                if self.store is not None:
+                    self.store.registrar_evento("actividad", "info", username, f"Login correcto (rol: {rol})")
                 return build_tcp_response("OK", "AUTH_SUCCESS", f"Bienvenido {username} (rol: {rol})")
             else:
+                if self.store is not None:
+                    self.store.registrar_evento("riesgo", "warning", username, f"Login FALLIDO (usuario '{username}')")
                 return build_tcp_response("ERR", ERR_UNAUTHORIZED, "Usuario o contraseña incorrectos")
 
         # Los siguientes comandos requieren autenticación previa
@@ -620,11 +649,29 @@ class MonitoringServer:
             payload = f"{target};{cpus};{rams};{discos}"
             return build_tcp_response("OK", payload, f"Histórico de {target} ({len(filas)} muestras)")
 
+        # 3.c Auditoría: registro de eventos (actividad + riesgos). SOLO admin.
+        elif action == "GET_EVENTS":
+            if role != "admin":
+                return build_tcp_response("ERR", ERR_UNAUTHORIZED, "La auditoría requiere rol 'admin'.")
+            filas = self.store.eventos(100) if self.store else []
+            # Serialización con separadores que NO aparecen en NETMON/1.0:
+            # US (0x1f) entre campos y RS (0x1e) entre registros (no chocan con | ; :).
+            US, RS = "\x1f", "\x1e"
+            def _limpio(x):
+                return str(x).replace("|", " ").replace(US, " ").replace(RS, " ").replace("\n", " ").replace("\r", " ")
+            registros = []
+            for (ts, cat, niv, node, texto) in filas:
+                registros.append(US.join([f"{ts:.0f}", _limpio(cat), _limpio(niv), _limpio(node), _limpio(texto)]))
+            return build_tcp_response("OK", RS.join(registros), f"{len(filas)} eventos de auditoría")
+
         # 4. Ejecución de comandos remotos en un nodo (EXEC)
         elif action == "EXEC":
             # RBAC: solo el rol 'admin' puede ejecutar comandos remotos.
             # El 'operador' tiene acceso de solo lectura (PING / GET_NODES).
             if role != "admin":
+                if self.store is not None:
+                    self.store.registrar_evento("riesgo", "warning", (params[0] if params else "?"),
+                                                f"EXEC denegado por rol (actual: {role or 'desconocido'})")
                 return build_tcp_response(
                     "ERR", ERR_UNAUTHORIZED,
                     f"Permiso denegado: EXEC requiere rol 'admin' (rol actual: {role or 'desconocido'})."
@@ -654,7 +701,11 @@ class MonitoringServer:
             # Reenviar la orden al agente por TCP y devolver su respuesta real
             ok, payload_o_codigo, detalle = self._ejecutar_en_nodo(node_ip, cmd_port, remote_cmd)
             if ok:
+                if self.store is not None:
+                    self.store.registrar_evento("actividad", "info", target_node, f"EXEC '{remote_cmd}' ejecutado")
                 return build_tcp_response("OK", "EXEC_SUCCESS", f"[{target_node}] {detalle}")
+            if self.store is not None:
+                self.store.registrar_evento("riesgo", "warning", target_node, f"EXEC '{remote_cmd}' falló ({payload_o_codigo})")
             return build_tcp_response("ERR", payload_o_codigo, f"[{target_node}] {detalle}")
 
         # Comando no reconocido

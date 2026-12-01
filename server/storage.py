@@ -51,6 +51,18 @@ class HistorialStore:
                )"""
         )
         self._con.execute("CREATE INDEX IF NOT EXISTS idx_hist_nodo_ts ON historial(node_id, ts)")
+        # Registro de eventos: actividad (logins, EXEC, altas/recuperaciones) y
+        # riesgos (caídas, métricas altas, accesos denegados). Para la auditoría.
+        self._con.execute(
+            """CREATE TABLE IF NOT EXISTS eventos (
+                   ts        REAL NOT NULL,
+                   categoria TEXT,   -- 'actividad' | 'riesgo'
+                   nivel     TEXT,   -- 'info' | 'warning' | 'critico'
+                   node_id   TEXT,   -- nodo o usuario afectado
+                   texto     TEXT
+               )"""
+        )
+        self._con.execute("CREATE INDEX IF NOT EXISTS idx_ev_ts ON eventos(ts)")
         self._con.commit()
 
     def guardar(self, node_id: str, cpu, ram, disco, estado: str, ts: float = None):
@@ -80,6 +92,36 @@ class HistorialStore:
             filas = cur.fetchall()
         filas.reverse()
         return filas
+
+    def registrar_evento(self, categoria: str, nivel: str, node_id: str, texto: str, ts: float = None):
+        """Registra un evento de auditoría (actividad o riesgo)."""
+        ts = time.time() if ts is None else ts
+        # El texto se saneará en el protocolo; acá solo evitamos saltos de línea.
+        texto = str(texto).replace("\n", " ").replace("\r", " ")
+        try:
+            with self._lock:
+                self._con.execute(
+                    "INSERT INTO eventos(ts, categoria, nivel, node_id, texto) VALUES(?,?,?,?,?)",
+                    (ts, categoria, nivel, node_id, texto),
+                )
+                self._con.commit()
+                # Purga: conservar ~24h de eventos (son menos frecuentes que la telemetría).
+                self._con.execute("DELETE FROM eventos WHERE ts < ?", (ts - 24 * 3600,))
+                self._con.commit()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def eventos(self, limite: int = 100) -> list:
+        """
+        Últimos `limite` eventos, del más nuevo al más viejo.
+        Cada fila: (ts, categoria, nivel, node_id, texto).
+        """
+        with self._lock:
+            cur = self._con.execute(
+                "SELECT ts, categoria, nivel, node_id, texto FROM eventos ORDER BY ts DESC LIMIT ?",
+                (max(1, int(limite)),),
+            )
+            return cur.fetchall()
 
     def cerrar(self):
         with self._lock:
